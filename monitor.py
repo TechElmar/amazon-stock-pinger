@@ -762,6 +762,18 @@ OOS_CONFIRM_SCANS = 6
 # 14 still fire.
 MIN_RESTOCK_OOS_SECONDS = 60
 
+# SHORT-GAP RESTOCKS AT MOST HOURLY (owner, 2026-11-13). Amazon cycled its
+# own Delta Reign stock all day: in ~5 min, out ~4 min. Every return passed
+# the minute above, so the ETB pinged 64 times in a day and the Booster
+# Bundle 34. A return after SHORT_RESTOCK_SECONDS or more sold out is a real
+# restock and always pings (the 14 restocks missed on 2026-09-26 were all
+# 27+ min apart). A return after a shorter gap pings only if the item has
+# not pinged in SHORT_RESTOCK_REPING_SECONDS. Replayed on 2026-11-13: 128
+# restock pings became 46, and 14:00-16:00 sent 4 Delta Reign pings where
+# PokeWatch sent 4 (we had sent 17).
+SHORT_RESTOCK_SECONDS = 20 * 60
+SHORT_RESTOCK_REPING_SECONDS = 60 * 60
+
 # Hard cap on how often ONE item may ping, whatever the reason. Restocks
 # and price drops are allowed to skip the softer anti-nag timers because
 # they are genuine news, but nothing skips this. It exists so that a
@@ -3408,6 +3420,21 @@ class MonitorWorker(QThread):
             # in a day.
             and self._oos_was_real.get(asin, False)
         )
+        # Short gap: at most one restock ping an hour. See SHORT_RESTOCK_SECONDS.
+        since_ping = time.time() - self.last_target_ping_at.get(asin, 0.0)
+        if (
+            restock_comeback
+            and ended_oos_secs < SHORT_RESTOCK_SECONDS
+            and since_ping < SHORT_RESTOCK_REPING_SECONDS
+        ):
+            restock_comeback = False
+            if self.alert_state.get(asin) == "fired":
+                self.log.emit(
+                    f"🔁 {asin} back after {int(ended_oos_secs // 60)}m sold out "
+                    f"(under {SHORT_RESTOCK_SECONDS // 60}m), last ping "
+                    f"{int(since_ping // 60)}m ago: holding, short-gap restocks "
+                    f"ping at most hourly."
+                )
         if restock_comeback and self.alert_state.get(asin) == "fired":
             self._set_alert_state(asin, "armed")
             hours = int(ended_oos_secs // 3600)
