@@ -83,14 +83,18 @@ def image(html: str) -> str:
     return m.group(1) if m else ""
 
 
-def verdict(asin: str, html: str, target: float, source: str) -> Optional[Dict[str, Any]]:
+def verdict(asin: str, html: str, target: float, source: str,
+            seller_ok=None) -> Optional[Dict[str, Any]]:
     """A result dict the monitor understands, or None if html is not an
-    offer list (blocked, captcha, error page)."""
+    offer list (blocked, captcha, error page). With seller_ok, only offers
+    whose seller it accepts can be "at target" (the monitor passes Amazon
+    only, owner 2026-12-01); every offer still counts toward aod_lowest."""
     offs = offers(html)
     if offs is None:
         return None
     buyable = [o for o in offs if o["atc"] and o["new"] and o["price_number"] is not None]
-    hits = [o for o in buyable if target and o["price_number"] <= target]
+    hits = [o for o in buyable if target and o["price_number"] <= target
+            and (seller_ok is None or seller_ok(o["seller"]))]
     best = min(hits, key=lambda o: o["price_number"]) if hits else None
     lowest = min(buyable, key=lambda o: o["price_number"]) if buyable else None
     res = {

@@ -918,6 +918,8 @@ _AMAZON_SELLER_KNOWN = {
     "amazon.com services, inc",
     "amazon warehouse",
     "amazon resale",
+    # Amazon.com selling on amazon.ca, as the offer list names it.
+    "amazon us",
 }
 
 
@@ -2651,10 +2653,22 @@ class MonitorWorker(QThread):
         ):
             return "unknown"
 
-        # In stock. AT TARGET + A REAL BUY CONTROL = PING.
+        # In stock. AT TARGET + A REAL BUY CONTROL + AMAZON = PING.
         #
-        # The seller does not enter into it. See REQUIRE_BUY_CONTROL.
+        # AMAZON ONLY (owner, 2026-12-01): Amazon.ca or Amazon US, never a
+        # third-party seller, at any price. A reseller at target reads as
+        # "Amazon has none", the same as a reseller above target below, so a
+        # handover back to Amazon is not taken for a sellout and restock.
+        # No seller known yet stays "unknown" while _resolve_seller fetches
+        # it. See REQUIRE_BUY_CONTROL for the cart button.
         if target and result["price_number"] <= target:
+            sclass = self._resolve_seller(asin, result)
+            if sclass == "third_party":
+                self._at_target_since.pop(asin, None)
+                self._oos_cause[asin] = "third_party"
+                return "oos"
+            if sclass != "amazon":
+                return "unknown"
             if not REQUIRE_BUY_CONTROL or result.get("buyable"):
                 self._at_target_since.pop(asin, None)
                 return "in_stock"
@@ -3761,7 +3775,8 @@ class MonitorWorker(QThread):
             res = checker.empty_result(asin, "Blocked/Captcha", label)
             self._note_profile(prof, res)
             return res
-        res = aodparse.verdict(asin, html, target, label)
+        res = aodparse.verdict(asin, html, target, label,
+                               seller_ok=lambda s: seller_class(s) == "amazon")
         if res is None:
             # A 200 that is not an offer list is a failed read, not a sellout.
             return checker.empty_result(asin, "Blocked/Unrecognized", label)
